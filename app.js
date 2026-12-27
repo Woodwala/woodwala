@@ -11,9 +11,9 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const inr = n => "₹" + Number(n).toLocaleString("en-IN");
 const opts = (a, sel) => a.map(x => `<option${x == sel ? " selected" : ""}>${esc(x)}</option>`).join("");
 const val = id => ($(id)?.value ?? "").trim();
-let sb, U = null, P = null, tab = "", mode = "login", want = localStorage.getItem("ww_role") || "customer", st = {cat: "all", q: "", city: "", sort: "", L: []}, photo = null;
+let sb, U = null, P = null, tab = "", mode = "login", want = localStorage.getItem("ww_role") === "admin" ? "admin" : "user", ws = localStorage.getItem("ww_mode") || "buy", SE = null, st = {cat: "all", q: "", city: "", sort: "", L: []}, photo = null;
 function toast(t) { const e = $("toast"); e.textContent = t; e.className = "show"; setTimeout(() => e.className = "", 2800); }
-function shell(h) { return `<header><h1><i>W</i>oodwala</h1><div class="meta">${P ? esc(P.name) + ' <button class="btn alt sm" data-act="logout">Log out</button>' : ""}</div></header>${h}`; }
+function shell(h) { return `<header><h1><i>W</i>oodwala</h1><div class="meta">${U ? esc(P ? P.name : (U.email || "")) + ' <button class="btn alt sm" data-act="logout">Log out</button>' : ""}</div></header>${P && P.role != "admin" ? `<div class="seg"><button data-act="setws" data-v="buy" class="${ws == "buy" ? "on" : ""}">Buying</button><button data-act="setws" data-v="sell" class="${ws == "sell" ? "on" : ""}">Selling</button></div>` : ""}${h}`; }
 function pub(p) { return p ? sb.storage.from("photos").getPublicUrl(p).data.publicUrl : ""; }
 function thumb(l) { const u = pub(l.photo_path); return `<div class="ph">${u ? `<img alt="" src="${esc(u)}">` : EMO[l.kind] || "🪑"}</div>`; }
 async function rpc(n, a) { const { data, error } = await sb.rpc(n, a); if (error) { toast(error.message); return null; } return data ?? true; }
@@ -37,7 +37,8 @@ async function load() {
   P = null;
   if (U) {
     const r = await sb.from("profiles").select("*").eq("id", U.id).maybeSingle(); P = r.data;
-    if (P && P.role !== want) { const r2 = P.role; await sb.auth.signOut(); toast(`This is a ${r2} account. Use the ${r2} login.`); want = r2; return; }
+    if (P && (P.role == "admin") !== (want == "admin")) { const a = P.role == "admin"; want = a ? "admin" : "user"; localStorage.setItem("ww_role", want); await sb.auth.signOut(); toast(a ? "This is an admin account. Use the Admin login." : "Use the Member login."); return; }
+    SE = P ? (await sb.from("sellers").select("*").eq("id", U.id).maybeSingle()).data : null;
   }
   render();
 }
@@ -47,14 +48,15 @@ function render() {
   if (!U) return $("app").innerHTML = shell(authHtml());
   if (!P) return $("app").innerHTML = shell(onboardHtml());
   if (P.suspended) return $("app").innerHTML = shell('<div class="empty">Your account is suspended. Please contact support.</div>');
-  const T = { customer: [["browse","Browse"],["orders","Orders"],["quote","Quotes"],["help","Help"]], seller: [["orders","Orders"],["items","My items"],["quotes","Quotes"],["help","Help"]], admin: [["tickets","Tickets"],["sellers","Sellers"],["customers","Customers"],["listings","Listings"]] }[P.role];
+  if (rk() == "seller" && !SE) return $("app").innerHTML = shell(shopHtml());
+  const T = { customer: [["browse","Browse"],["orders","Orders"],["quote","Quotes"],["help","Help"]], seller: [["orders","Orders"],["items","My items"],["quotes","Quotes"],["help","Help"]], admin: [["tickets","Tickets"],["sellers","Sellers"],["customers","Customers"],["listings","Listings"]] }[rk()];
   if (!T.some(t => t[0] == tab)) tab = T[0][0];
   $("app").innerHTML = shell(`<div class="seg">${T.map(t => `<button data-act="tab" data-v="${t[0]}" class="${tab == t[0] ? "on" : ""}">${t[1]}</button>`).join("")}</div><div id="main"><div class="empty">Loading…</div></div>`);
-  V[P.role + ":" + tab]().then(h => { if ($("main")) $("main").innerHTML = h; });
+  V[rk() + ":" + tab]().then(h => { if ($("main")) $("main").innerHTML = h; });
 }
 function authHtml() {
   const A = want == "admin";
-  return `<div class="seg">${[["customer","Customer"],["seller","Seller"],["admin","Admin"]].map(r => `<button data-act="role" data-v="${r[0]}" class="${want == r[0] ? "on" : ""}">${r[1]}</button>`).join("")}</div>
+  return `<div class="seg">${[["user","Member (buy and sell)"],["admin","Admin"]].map(r => `<button data-act="role" data-v="${r[0]}" class="${want == r[0] ? "on" : ""}">${r[1]}</button>`).join("")}</div>
   ${A ? "" : `<div class="seg"><button data-act="mode" data-v="login" class="${mode == "login" ? "on" : ""}">Login</button><button data-act="mode" data-v="signup" class="${mode == "signup" ? "on" : ""}">Sign up</button></div>`}
   <div class="card"><label for="em">Email</label><input id="em" type="email" autocomplete="email"><div class="mt"><label for="pw">Password (8+ characters)</label><input id="pw" type="password" autocomplete="${mode == "login" ? "current-password" : "new-password"}"></div>
   <div class="mt"><button class="btn" data-act="${mode == "login" || A ? "login" : "signup"}">${mode == "login" || A ? "Log in" : "Create account"}</button></div>
@@ -62,8 +64,8 @@ function authHtml() {
 }
 function onboardHtml() {
   if (want == "admin") return '<div class="empty">No admin profile found for this login. Ask the site owner to enable it.</div><div class="mt"><button class="btn alt" data-act="logout">Log out</button></div>';
-  const S = want == "seller";
-  return `<h2>Complete your ${S ? "seller" : "customer"} profile</h2>
+  const S = false;
+  return `<h2>Complete your profile</h2>
   <div class="card"><label for="ai">Describe ${S ? "your shop and work" : "yourself"} (optional, AI fills the form)</label><textarea id="ai" rows="2"></textarea><div class="mt"><button class="btn alt sm" data-act="aiOnb">Fill with AI</button></div></div>
   <div class="card"><div class="two"><div><label for="nm">Your name</label><input id="nm"></div><div><label for="ph">Phone (10 digits)</label><input id="ph" inputmode="tel"></div><div><label for="ct">City</label><select id="ct">${opts(CITIES)}</select></div></div>
   ${S ? `<div class="mt"><label for="sn">Shop name</label><input id="sn"></div><div class="mt"><label for="sd">About your shop</label><textarea id="sd" rows="2"></textarea></div><div class="mt"><label for="ss">Specialities</label><input id="ss"></div><div class="mt"><label>Cities you serve</label><div class="chips" id="chips">${CITIES.map(c => `<button type="button" data-act="chip">${c}</button>`).join("")}</div></div>` : `<div class="mt"><label for="ad">Address</label><input id="ad"></div>`}
@@ -71,6 +73,10 @@ function onboardHtml() {
   <div class="mt"><button class="btn" data-act="createProfile">Save profile</button></div></div>`;
 }
 
+function shopHtml() {
+  return `<h2>Open your shop</h2><p class="meta">Sell furniture or offer carpentry and building work. Your buying account stays the same.</p><div class="card"><label for="ai">Describe your shop and work (optional, AI fills the form)</label><textarea id="ai" rows="2"></textarea><div class="mt"><button class="btn alt sm" data-act="aiShop">Fill with AI</button></div></div><div class="card"><label for="sn">Shop name</label><input id="sn"><div class="mt"><label for="sd">About your shop</label><textarea id="sd" rows="2"></textarea></div><div class="mt"><label for="ss">Specialities</label><input id="ss"></div><div class="mt"><label>Cities you serve</label><div class="chips" id="chips">${CITIES.map(c => `<button type="button" data-act="chip">${c}</button>`).join("")}</div></div><div class="mt">${photoBox("Photo of your shop or best work (required)")}</div><div class="mt"><button class="btn" data-act="createShop">Open my shop</button></div></div>`;
+}
+const rk = () => P.role == "admin" ? "admin" : ws == "sell" ? "seller" : "customer";
 /* ---------- views ---------- */
 const V = {
   async "customer:browse"() {
@@ -109,7 +115,7 @@ const V = {
     const { data } = await sb.from("quote_requests").select("*, quote_contacts(name,phone,address)").order("created_at", { ascending: false });
     const mine = (await sb.from("quote_offers").select("quote_id,price").eq("seller_id", U.id)).data || [];
     if (!data?.length) return '<div class="empty">No quote requests in your cities right now.</div>';
-    return data.map(q => { const o = mine.find(m => m.quote_id == q.id), c = q.quote_contacts?.[0] || q.quote_contacts;
+    return data.filter(q => q.customer_id !== U.id).map(q => { const o = mine.find(m => m.quote_id == q.id), c = q.quote_contacts?.[0] || q.quote_contacts;
       return `<div class="card"><h3>${esc(q.work_type)}</h3><div class="meta">${esc(q.description)}${q.size ? " · " + esc(q.size) : ""}</div><div class="meta">${esc(q.city)}${q.needed_by ? " · by " + esc(q.needed_by) : ""}${q.budget ? " · budget " + inr(q.budget) : ""}</div>` +
         (q.winner_seller == U.id ? `<div class="st done">Won. ${esc(c?.name)} · ${esc(c?.phone)} · ${esc(c?.address)}</div>` : o ? `<div class="st accepted">Your quote ${inr(o.price)} sent. Customer contact is shared if they accept.</div>` : `<div class="two mt"><div><label>Your price (₹)</label><input type="number" id="op${q.id}"></div><div><label>Note</label><input id="on${q.id}" placeholder="Material, days"></div></div><div class="mt"><button class="btn sm" data-act="offer" data-id="${q.id}">Send quote</button></div>`) + "</div>"; }).join("");
   },
@@ -139,7 +145,7 @@ async function helpHtml() {
 }
 function results() {
   const c = CATS.find(x => x[0] == st.cat), q = st.q.toLowerCase().split(/\s+/).filter(Boolean);
-  let L = st.L.filter(l => l.sellers?.cities.includes(st.city) && (l.type == "service" || l.stock > 0) &&
+  let L = st.L.filter(l => l.seller_id !== U.id && l.sellers?.cities.includes(st.city) && (l.type == "service" || l.stock > 0) &&
     (st.cat == "all" || (st.cat == "services" ? l.type == "service" : l.type == "furniture" && c[2].includes(l.kind))) &&
     q.every(t => (l.title + " " + l.kind + " " + l.type + " " + l.sellers.shop_name + (l.kind == "wardrobe" ? " cupboard" : "")).toLowerCase().includes(t)));
   if (st.sort) L.sort((a, b) => st.sort == "lo" ? a.price - b.price : b.price - a.price);
@@ -158,19 +164,22 @@ const A = {
   async login() { const { error } = await sb.auth.signInWithPassword({ email: val("em"), password: val("pw") }); if (error) toast(error.message); },
   async signup() { if (val("pw").length < 8) return toast("Password needs 8 or more characters"); const { error } = await sb.auth.signUp({ email: val("em"), password: val("pw"), options: { emailRedirectTo: location.origin } }); if (error) return toast(error.message); toast("Check your email to confirm, then log in"); mode = "login"; render(); },
   logout() { sb.auth.signOut(); },
-  async aiOnb() { const S = want == "seller", t = val("ai"); if (!t && !(S && photo)) return toast("Write a few words first");
+  async aiOnb() { const S = false, t = val("ai"); if (!t && !(S && photo)) return toast("Write a few words first");
     const r = await ai(S ? "seller" : "customer", t, S && photo ? photo.url.split(",")[1] : ""); if (!r) return;
     if (S) { $("sn").value = r.shop_name || ""; $("sd").value = r.description || ""; $("ss").value = r.specialities || ""; document.querySelectorAll("#chips button").forEach(b => { if ((r.cities || []).includes(b.textContent)) b.classList.add("on"); }); }
     else { $("nm").value = r.name || ""; if (r.city) $("ct").value = r.city; $("ad").value = r.address || ""; } toast("Filled by AI. Please check"); },
-  async createProfile() { const S = want == "seller", ph = val("ph").replace(/\D/g, ""), cities = [...document.querySelectorAll("#chips .on")].map(b => b.textContent);
+  async createProfile() { const S = false, ph = val("ph").replace(/\D/g, ""), cities = [...document.querySelectorAll("#chips .on")].map(b => b.textContent);
     if (!val("nm") || ph.length != 10) return toast("Enter your name and a 10-digit phone");
     if (S && (!val("sn") || !cities.length || !photo)) return toast("Add shop name, cities and a photo");
     if (!S && val("ad").length < 5) return toast("Please add your address");
-    const p = await sb.from("profiles").insert({ id: U.id, role: want, name: val("nm"), phone: ph, city: val("ct"), address: S ? null : val("ad") }); if (p.error) return toast(p.error.message);
+    const p = await sb.from("profiles").insert({ id: U.id, role: "customer", name: val("nm"), phone: ph, city: val("ct"), address: S ? null : val("ad") }); if (p.error) return toast(p.error.message);
     if (S) { const path = await upload(photo); const s = await sb.from("sellers").insert({ id: U.id, shop_name: val("sn"), description: val("sd"), specialities: val("ss"), cities, photo_path: path }); if (s.error) return toast(s.error.message); }
     photo = null; toast("Welcome to Woodwala"); load(); },
   async book(e) { const l = st.L.find(x => x.id == e.dataset.id), d = $("dlg");
     d.innerHTML = `<h3>${esc(l.title)}</h3><div class="meta">${inr(l.price)} per ${esc(l.unit)}</div><div class="two mt"><div><label for="bn">Name</label><input id="bn" value="${esc(P.name)}"></div><div><label for="bp">Phone</label><input id="bp" value="${esc(P.phone)}"></div><div><label for="bq">Quantity</label><input id="bq" type="number" min="1" value="1"></div><div><label for="bd">Preferred date</label><input id="bd" type="date"></div></div><div class="mt"><label for="ba">Address</label><input id="ba" value="${esc(P.address)}"></div><div class="mt meta">Your phone and address are shared with the seller only after they accept.</div><div class="item mt"><button class="btn alt" data-act="close">Cancel</button><button class="btn" data-act="confirmBook" data-id="${l.id}">Confirm</button></div>`; d.showModal(); },
+  setws(e) { ws = e.dataset.v; localStorage.setItem("ww_mode", ws); render(); },
+  async aiShop() { const t = val("ai"); if (!t && !photo) return toast("Add a few words or a photo first"); const r = await ai("seller", t, photo ? photo.url.split(",")[1] : ""); if (!r) return; $("sn").value = r.shop_name || ""; $("sd").value = r.description || ""; $("ss").value = r.specialities || ""; document.querySelectorAll("#chips button").forEach(b => { if ((r.cities || []).includes(b.textContent)) b.classList.add("on"); }); toast("Filled by AI. Please check"); },
+  async createShop() { const cities = [...document.querySelectorAll("#chips .on")].map(b => b.textContent); if (!val("sn") || !cities.length || !photo) return toast("Add shop name, cities and a photo"); const path = await upload(photo); if (!path) return; const x = await sb.from("sellers").insert({ id: U.id, shop_name: val("sn"), description: val("sd"), specialities: val("ss"), cities, photo_path: path }); if (x.error) return toast(x.error.message); photo = null; toast("Your shop is open"); load(); },
   close() { $("dlg").close(); },
   async confirmBook(e) { const l = st.L.find(x => x.id == e.dataset.id);
     const r = await rpc("place_booking", { p_listing: l.id, p_qty: +val("bq") || 1, p_date: val("bd") || null, p_name: val("bn"), p_phone: val("bp").replace(/\D/g, ""), p_address: val("ba"), p_city: st.city });
